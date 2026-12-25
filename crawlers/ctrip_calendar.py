@@ -23,13 +23,12 @@ BASE_URL = "https://m.ctrip.com/restapi/soa2/15380/bjjson/FlightIntlAndInlandLow
 
 CHINA_TZ = timezone(timedelta(hours=8))
 
-# 携程 15380 接口要求传入「城市三字码」而非单个机场码（如 TFU->CTU, PVG->SHA, XIY->SIA, DMK->BKK）
+# 携程 15380 接口要求传入「城市三字码」而非单个机场码（如 TFU->CTU, PVG->SHA, DMK->BKK）；西安近期已切回 XIY
 CTRIP_CITY_CODE_MAP: Dict[str, str] = {
     "TFU": "CTU",
     "PEK": "BJS",
     "PKX": "BJS",
     "PVG": "SHA",
-    "XIY": "SIA",
     "DMK": "BKK",
     "NRT": "TYO",
     "HND": "TYO",
@@ -39,8 +38,13 @@ CTRIP_CITY_CODE_MAP: Dict[str, str] = {
     "GMP": "SEL",
 }
 
+# 主码返回 0 条有效报价时的备选兜底映射（防止携程再次切换 XIY/SIA 等代码）
+FALLBACK_CITY_CODE_MAP: Dict[str, str] = {
+    "XIY": "SIA",
+}
+
 MAINLAND_CITY_CODES = {
-    "BJS", "SHA", "CAN", "SZX", "CTU", "HGH", "WUH", "SIA", "CKG", "TAO",
+    "BJS", "SHA", "CAN", "SZX", "CTU", "HGH", "WUH", "SIA", "XIY", "CKG", "TAO",
     "CSX", "NKG", "XMN", "KMG", "DLC", "TSN", "CGO", "SYX", "TNA", "FOC",
     "HAK", "URC", "HRB", "CGQ", "SHE", "NAN", "NNG", "KWE", "KWL", "LJG",
     "LHW", "TYN", "SJW", "HFE", "KHN", "NGB", "WNZ", "JJN", "ZUH", "SWA",
@@ -97,22 +101,20 @@ class CtripCalendarCrawler(BaseCrawler):
         )
         return self.fetch_route(route, full_dates=dates)
 
-    def fetch_route(self, route: Route, full_dates: List[str] | None = None) -> List[FlightPrice]:
-        target_dates = set(full_dates or route.dates or [])
-        if not target_dates:
-            return []
-
-        dep_city = _to_ctrip_city(route.from_code)
-        arr_city = _to_ctrip_city(route.to_code)
-        is_intl = not (dep_city in MAINLAND_CITY_CODES and arr_city in MAINLAND_CITY_CODES)
-        search_type = 2 if is_intl else 1
-
+    def _query_calendar(
+        self,
+        client: httpx.Client,
+        dep_city: str,
+        arr_city: str,
+        target_dates: set[str],
+        is_intl: bool,
+    ) -> Dict[str, dict]:
         selections = [{"selectionType": 8, "selectionContent": ["1"]}]
         if is_intl:
             selections.append({"selectionType": 2, "selectionContent": ["1"]})
 
         payload = {
-            "searchType": search_type,
+            "searchType": 2 if is_intl else 1,
             "departNewCityCode": dep_city,
             "arriveNewCityCode": arr_city,
             "startDate": min(target_dates),
@@ -124,25 +126,19 @@ class CtripCalendarCrawler(BaseCrawler):
             "lowPriceExtendInfo": [],
         }
 
-        results: List[FlightPrice] = []
-        try:
-            with httpx.Client(headers=HEADERS, timeout=20.0, follow_redirects=True) as client:
-                resp = client.post(BASE_URL, json=payload)
-                if resp.status_code != 200:
-                    self.logger.warning(
-                        "[ctrip_cal] %s(%s)->%s(%s) HTTP %d",
-                        route.from_name, dep_city, route.to_name, arr_city, resp.status_code,
-                    )
-                    return []
-                data = resp.json()
-        except Exception as e:
-            self.logger.warning("[ctrip_cal] %s->%s 请求异常: %s", dep_city, arr_city, e)
-            return []
+        resp = client.post(BASE_URL, json=payload)
+        if resp.status_code != 200:
+            self.logger.warning(
+                "[ctrip_cal] %s->%s HTTP %d",
+                dep_city, arr_city, resp.status_code,
+            )
+            return {}
+        data = resp.json()
 
         status = data.get("responseStatus") or data.get("ResponseStatus") or {}
         if status.get("Ack") != "Success":
             self.logger.warning("[ctrip_cal] %s->%s 接口未返回 Success", dep_city, arr_city)
-            return []
+            return {}
 
         rows = data.get("priceList") or []
         best_by_day: Dict[str, dict] = {}
@@ -163,18 +159,63 @@ class CtripCalendarCrawler(BaseCrawler):
                     "airline": str(row.get("airLine") or "携程特惠").strip() or "携程特惠",
                     "flight_no": str(row.get("flightNo") or direct_txt or "含税低价").strip(),
                 }
+        return best_by_day
 
+    def fetch_route(self, route: Route, full_dates: List[str] | None = None) -> List[FlightPrice]:
+        target_dates = set(full_dates or route.dates or [])
+        if not target_dates:
+            return []
+
+        raw_from = route.from_code.strip().upper()
+        raw_to = route.to_code.strip().upper()
+        dep_primary = _to_ctrip_city(raw_from)
+        arr_primary = _to_ctrip_city(raw_to)
+
+        raw_candidates = [
+            (dep_primary, arr_primary),
+            (raw_from, raw_to),
+            (
+                FALLBACK_CITY_CODE_MAP.get(raw_from, dep_primary),
+                FALLBACK_CITY_CODE_MAP.get(raw_to, arr_primary),
+            ),
+        ]
+        candidates: List[tuple[str, str]] = []
+        for pair in raw_candidates:
+            if pair not in candidates:
+                candidates.append(pair)
+
+        is_intl = not (dep_primary in MAINLAND_CITY_CODES and arr_primary in MAINLAND_CITY_CODES)
+
+        best_by_day: Dict[str, dict] = {}
+        used_dep, used_arr = dep_primary, arr_primary
+        try:
+            with httpx.Client(headers=HEADERS, timeout=20.0, follow_redirects=True) as client:
+                for idx, (dc, ac) in enumerate(candidates):
+                    best_by_day = self._query_calendar(client, dc, ac, target_dates, is_intl)
+                    used_dep, used_arr = dc, ac
+                    if best_by_day:
+                        if idx > 0:
+                            self.logger.info(
+                                "[ctrip_cal] %s->%s 主码无数据，自动兜底命中 %s->%s (%d 天)",
+                                dep_primary, arr_primary, dc, ac, len(best_by_day),
+                            )
+                        break
+        except Exception as e:
+            self.logger.warning("[ctrip_cal] %s->%s 请求异常: %s", used_dep, used_arr, e)
+            return []
+
+        results: List[FlightPrice] = []
         for day, info in sorted(best_by_day.items()):
             results.append(
                 FlightPrice(
                     platform=self.name,
-                    from_city=route.from_code.upper(),
-                    to_city=route.to_code.upper(),
+                    from_city=raw_from,
+                    to_city=raw_to,
                     depart_date=day,
                     price=info["price"],
                     airline=info["airline"],
                     flight_no=info["flight_no"],
-                    extra=arr_city,
+                    extra=used_arr,
                 )
             )
 
@@ -183,9 +224,12 @@ class CtripCalendarCrawler(BaseCrawler):
             win = min(results, key=lambda x: x.price)
             self.logger.info(
                 "[ctrip_cal] %s(%s)->%s(%s) 一次拿满 %d/%d 天含税价，最低 %s ¥%.0f",
-                route.from_name, dep_city, route.to_name, arr_city,
+                route.from_name, used_dep, route.to_name, used_arr,
                 len(results), len(target_dates), win.depart_date, win.price,
             )
         else:
-            self.logger.warning("[ctrip_cal] %s(%s)->%s(%s) 暂无日历报价", route.from_name, dep_city, route.to_name, arr_city)
+            self.logger.warning(
+                "[ctrip_cal] %s(%s)->%s(%s) 暂无日历报价 (已尝试: %s)",
+                route.from_name, dep_primary, route.to_name, arr_primary, candidates,
+            )
         return results
