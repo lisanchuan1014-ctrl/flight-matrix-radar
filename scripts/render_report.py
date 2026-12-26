@@ -1,4 +1,4 @@
-"""渲染 90 天「多出发地 × 多目的地」二维交叉比价矩阵与排行榜大盘 HTML。"""
+"""渲染极简现代风格的 90 天「多出发地 × 多目的地」与返程监控机票比价大盘 HTML。"""
 import argparse
 import html as html_mod
 import json
@@ -6,68 +6,247 @@ import sys
 import traceback
 from pathlib import Path
 
+GENERIC_AIRLINES = {"携程特惠", "含税低价", "低价", ""}
+
 CSS = """
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
-  --bg:#f3f5fa;--card:#ffffff;--border:#e5e7eb;--text:#111827;--sub:#6b7280;
-  --accent:#2563eb;--red:#dc2626;--green:#059669;--green-bg:#ecfdf5;
-  --win-bg:#fef2f2;--radius:16px;--shadow:0 4px 16px rgba(15,23,42,.06)
+  --bg:#f8f9fb;
+  --surface:#ffffff;
+  --border:#eceef2;
+  --border-subtle:#f1f5f9;
+  --ink:#0f172a;
+  --ink-2:#475569;
+  --ink-3:#94a3b8;
+  --win:#e11d48;
+  --win-bg:#fff1f2;
+  --win-bg-hover:#ffe4e6;
+  --deal:#059669;
+  --deal-bg:#ecfdf5;
+  --deal-bg-hover:#d1fae5;
+  --transit:#2563eb;
+  --transit-bg:#eff6ff;
+  --radius:14px;
+  --shadow:0 1px 2px rgba(15,23,42,.04)
 }
-body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);line-height:1.5}
-.page{max-width:1180px;margin:0 auto;padding:24px 16px 64px}
-.hero{background:linear-gradient(135deg,#0f172a 0%,#1e40af 55%,#3b82f6 100%);
-  border-radius:var(--radius);padding:28px 32px;margin-bottom:22px;color:#fff;position:relative;overflow:hidden}
-.hero::after{content:'✈️';position:absolute;right:26px;top:50%;transform:translateY(-50%);font-size:68px;opacity:.14;pointer-events:none}
-.hero h1{font-size:22px;font-weight:800;margin-bottom:6px;letter-spacing:.01em}
-.hero .sub{color:rgba(255,255,255,.82);font-size:13px;display:flex;flex-wrap:wrap;gap:14px}
-.pill{background:rgba(255,255,255,.16);padding:2px 10px;border-radius:99px;font-size:12px}
+html{scroll-behavior:smooth;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  background:var(--bg);
+  color:var(--ink);
+  line-height:1.5;
+  font-size:14px
+}
+.num{font-variant-numeric:tabular-nums}
+.page{max-width:1160px;margin:0 auto;padding:32px 20px 64px}
 
-.sec-title{font-size:15px;font-weight:700;color:#1e293b;margin-bottom:14px;display:flex;align-items:center;gap:8px}
-.sec-title::before{content:'';width:4px;height:16px;background:var(--accent);border-radius:2px;display:inline-block}
+/* 顶部极简页头 */
+.header{
+  display:flex;align-items:flex-end;justify-content:space-between;
+  gap:16px;flex-wrap:wrap;
+  padding-bottom:20px;margin-bottom:24px;
+  border-bottom:1px solid var(--border)
+}
+.title-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.title-row h1{font-size:20px;font-weight:700;letter-spacing:-.02em;color:var(--ink)}
+.live-pill{
+  display:inline-flex;align-items:center;gap:6px;
+  font-size:12px;color:var(--ink-2);
+  background:var(--surface);border:1px solid var(--border);
+  padding:2px 10px;border-radius:999px
+}
+.dot-live{width:6px;height:6px;border-radius:999px;background:#10b981;flex-shrink:0}
+.header-sub{font-size:12.5px;color:var(--ink-3);margin-top:6px}
+.header-right{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+.nav{display:flex;align-items:center;gap:4px;background:#eef0f4;padding:3px;border-radius:10px}
+.nav a{
+  text-decoration:none;font-size:12.5px;font-weight:500;color:var(--ink-2);
+  padding:4px 12px;border-radius:7px;transition:all .15s
+}
+.nav a:hover{color:var(--ink);background:rgba(255,255,255,.75)}
+.meta-line{font-size:12px;color:var(--ink-3)}
 
-.lb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px;margin-bottom:22px}
-.lb-card{background:var(--card);border-radius:14px;padding:16px;box-shadow:var(--shadow);border:1.5px solid transparent;display:flex;flex-direction:column;justify-content:space-between;transition:transform .15s}
-.lb-card:hover{transform:translateY(-2px)}
-.lb-card.deal{border-color:#34d399;background:linear-gradient(180deg,#ffffff 0%,#f0fdf4 100%)}
-.lb-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
-.lb-dest{font-size:16px;font-weight:800}
-.lb-code{font-size:11px;color:var(--sub);font-weight:600;background:#f1f5f9;padding:1px 6px;border-radius:4px}
-.lb-price{font-size:26px;font-weight:900;color:var(--red);margin:4px 0}
-.lb-meta{font-size:12px;color:var(--sub);margin-bottom:10px}
-.lb-badge{display:inline-block;font-size:11px;font-weight:700;color:var(--green);background:var(--green-bg);padding:1px 7px;border-radius:5px;margin-bottom:6px}
-.lb-links{display:flex;gap:6px;margin-top:auto}
-.btn-xs{flex:1;text-align:center;text-decoration:none;font-size:11px;font-weight:600;padding:5px 6px;border-radius:6px;transition:opacity .15s}
-.btn-xs:hover{opacity:.85}
-.btn-ctrip{background:#eff6ff;color:#1d4ed8}
-.btn-gf{background:#f1f5f9;color:#334155}
+/* 区块标题 */
+.sec-head{
+  display:flex;align-items:baseline;justify-content:space-between;
+  gap:12px;flex-wrap:wrap;margin-bottom:14px
+}
+.sec-title{font-size:15px;font-weight:650;color:var(--ink);letter-spacing:-.01em}
+.sec-sub{font-size:12px;color:var(--ink-3)}
+.legend{display:flex;align-items:center;gap:14px;font-size:12px;color:var(--ink-2)}
+.legend-item{display:inline-flex;align-items:center;gap:5px}
+.ldot{width:7px;height:7px;border-radius:999px;display:inline-block}
+.ldot.win{background:var(--win)}
+.ldot.deal{background:var(--deal)}
 
-.card{background:var(--card);border-radius:var(--radius);padding:22px;margin-bottom:20px;box-shadow:var(--shadow)}
-.hint{font-size:12px;color:var(--sub);margin-bottom:12px}
-.table-wrap{overflow-x:auto;border-radius:10px;border:1px solid var(--border)}
-table{width:100%;border-collapse:collapse;font-size:13px;min-width:740px}
-th{padding:11px 10px;background:#f8fafc;color:#475569;font-weight:700;border-bottom:2px solid var(--border);text-align:center}
-th.row-hd{text-align:left;position:sticky;left:0;background:#f8fafc;z-index:2}
-td{padding:10px 8px;border-bottom:1px solid #f1f5f9;text-align:center;vertical-align:middle}
-td.row-hd{text-align:left;font-weight:700;background:#fff;position:sticky;left:0;z-index:1;border-right:1px solid #f1f5f9;white-space:nowrap}
-tr:last-child td{border-bottom:none}
+/* 顶部速览卡 */
+.lb-grid{
+  display:grid;
+  grid-template-columns:repeat(6,minmax(0,1fr));
+  gap:12px;margin-bottom:24px
+}
+.lb-card{
+  background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--radius);padding:16px 16px 14px;
+  box-shadow:var(--shadow);
+  display:flex;flex-direction:column;gap:4px;
+  transition:border-color .15s,transform .15s
+}
+.lb-card:hover{border-color:#d8dde6;transform:translateY(-1px)}
+.lb-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.lb-dest{font-size:14px;font-weight:600;color:var(--ink);white-space:nowrap}
+.lb-code{font-size:11px;color:var(--ink-3);font-weight:500;letter-spacing:.03em}
+.lb-price{
+  font-size:24px;font-weight:700;letter-spacing:-.03em;
+  color:var(--ink);margin:6px 0 2px;line-height:1.15
+}
+.lb-card.is-deal .lb-price{color:var(--deal)}
+.lb-price.na{color:var(--ink-3);font-size:18px;font-weight:500}
+.lb-meta{font-size:12px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lb-foot{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  margin-top:10px;padding-top:10px;border-top:1px solid var(--border-subtle)
+}
+.lb-links{display:flex;align-items:center;gap:10px}
+.link-go{
+  text-decoration:none;font-size:12px;font-weight:500;color:var(--ink-2);
+  transition:color .15s;white-space:nowrap
+}
+.link-go.primary{color:var(--ink)}
+.link-go:hover{color:var(--transit)}
 
-.mcell{display:block;text-decoration:none;color:inherit;padding:6px 4px;border-radius:8px;transition:background .15s}
-.mcell:hover{background:#eff6ff}
-.mcell.deal{background:var(--green-bg)}
-.mcell.win{background:var(--win-bg);outline:1.5px solid #fca5a5}
-.mp{font-size:16px;font-weight:800;color:#1e293b}
-.mcell.deal .mp{color:var(--green)}
-.mcell.win .mp{color:var(--red);font-size:17px}
-.md{font-size:11px;color:var(--sub);margin-top:2px}
-.wtag{display:inline-block;font-size:10px;font-weight:700;background:#dc2626;color:#fff;padding:0 5px;border-radius:4px;margin-left:3px;vertical-align:text-top}
-.dtag{display:inline-block;font-size:10px;font-weight:700;background:#059669;color:#fff;padding:0 5px;border-radius:4px;margin-left:3px;vertical-align:text-top}
-.rtag{display:inline-block;font-size:10px;font-weight:700;background:#2563eb;color:#fff;padding:0 5px;border-radius:4px;margin-left:4px;vertical-align:text-top}
-.na{color:#cbd5e1;font-size:13px}
+/* 极简微标 */
+.tag{
+  display:inline-flex;align-items:center;
+  font-size:10.5px;font-weight:600;line-height:1;
+  padding:3px 6px;border-radius:6px;white-space:nowrap
+}
+.tag.win{background:var(--win-bg);color:var(--win)}
+.tag.deal{background:var(--deal-bg);color:var(--deal)}
+.tag.transit{background:var(--transit-bg);color:var(--transit);margin-left:6px}
 
-.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
-.tab{padding:7px 14px;border-radius:8px;border:1.5px solid var(--border);background:#f8fafc;color:#475569;font-size:13px;font-weight:600;cursor:pointer}
-.tab.active{background:var(--accent);color:#fff;border-color:var(--accent)}
-.footer{text-align:center;color:#94a3b8;font-size:12px;margin-top:24px}
+/* 通用卡片容器 */
+.card{
+  background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--radius);padding:20px 22px;
+  box-shadow:var(--shadow);margin-bottom:20px
+}
+.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{
+  font-size:11.5px;font-weight:500;color:var(--ink-3);
+  padding:10px 8px;border-bottom:1px solid var(--border);
+  text-align:center;white-space:nowrap
+}
+th.left,td.left{text-align:left}
+th.right,td.right{text-align:right}
+td{
+  padding:10px 8px;border-bottom:1px solid var(--border-subtle);
+  text-align:center;vertical-align:middle
+}
+tbody tr:last-child td{border-bottom:none}
+
+/* 7×6 去程交叉矩阵 */
+table.matrix{min-width:680px;table-layout:fixed}
+table.matrix th.row-hd{
+  width:104px;text-align:left;position:sticky;left:0;
+  background:var(--surface);z-index:2;padding-left:4px
+}
+table.matrix td.row-hd{
+  text-align:left;position:sticky;left:0;
+  background:var(--surface);z-index:1;padding-left:4px;white-space:nowrap
+}
+.city-main{font-size:13.5px;font-weight:600;color:var(--ink)}
+.city-code{font-size:11px;color:var(--ink-3);margin-left:4px;font-weight:400}
+.th-dest{font-size:13px;font-weight:600;color:var(--ink)}
+.th-sub{font-size:11px;color:var(--ink-3);font-weight:400;margin-top:2px}
+table.matrix td{padding:5px}
+.mcell{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  text-decoration:none;color:inherit;
+  padding:10px 6px;border-radius:10px;
+  background:transparent;transition:background .15s
+}
+.mcell:hover{background:#f1f5f9}
+.mcell.deal{background:var(--deal-bg)}
+.mcell.deal:hover{background:var(--deal-bg-hover)}
+.mcell.win{background:var(--win-bg)}
+.mcell.win:hover{background:var(--win-bg-hover)}
+.mp{font-size:15.5px;font-weight:700;letter-spacing:-.02em;color:var(--ink);line-height:1.2}
+.mcell.deal .mp{color:var(--deal)}
+.mcell.win .mp{color:var(--win)}
+.md{font-size:11px;color:var(--ink-3);margin-top:3px;line-height:1.2;white-space:nowrap}
+.mcell.win .md{color:#be123c;opacity:.75}
+.mcell.deal .md{color:#047857;opacity:.75}
+.na-cell{color:var(--ink-3);font-size:12px}
+
+/* 双返程并排卡片 */
+.return-grid{
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));
+  gap:16px;margin-bottom:20px
+}
+.return-grid .card{margin-bottom:0}
+table.compact td{padding:11px 6px}
+table.compact th{padding:8px 6px}
+.rt-dest{font-size:13.5px;font-weight:600;color:var(--ink);display:inline-flex;align-items:center;white-space:nowrap}
+.rt-code{font-size:11px;color:var(--ink-3);font-weight:400;margin-left:5px}
+.rt-price{font-size:15px;font-weight:700;letter-spacing:-.01em;color:var(--ink);white-space:nowrap}
+.rt-price.win{color:var(--win)}
+.rt-price.deal{color:var(--deal)}
+.rt-date{font-size:12.5px;color:var(--ink-2);white-space:nowrap}
+.rt-days{font-size:11.5px;color:var(--ink-3);margin-left:4px}
+.rt-actions{display:inline-flex;align-items:center;justify-content:flex-end;gap:10px}
+.inline-tag{margin-left:6px;vertical-align:middle}
+
+/* 底部排期标签与表格 */
+.tabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.tab{
+  padding:6px 12px;border-radius:8px;
+  border:1px solid var(--border);background:var(--surface);
+  color:var(--ink-2);font-size:12.5px;font-weight:500;
+  cursor:pointer;transition:all .15s;font-family:inherit
+}
+.tab:hover{border-color:#cbd5e1;color:var(--ink)}
+.tab.active{background:var(--ink);color:#fff;border-color:var(--ink)}
+.tab-cnt{opacity:.55;font-size:11.5px;margin-left:3px}
+.tab-sep{width:1px;height:18px;background:var(--border);margin:0 4px}
+.more-wrap{display:flex;justify-content:center;padding-top:14px}
+.btn-more{
+  padding:7px 18px;border-radius:8px;
+  border:1px solid var(--border);background:var(--surface);
+  color:var(--ink-2);font-size:12.5px;font-weight:500;
+  cursor:pointer;transition:all .15s;font-family:inherit
+}
+.btn-more:hover{border-color:#cbd5e1;color:var(--ink);background:#f8fafc}
+.detail-row:hover td{background:#fafbfc}
+.route-cell{font-size:13.5px;font-weight:500;color:var(--ink);white-space:nowrap}
+.route-arrow{color:var(--ink-3);margin:0 5px;font-weight:400}
+.wk{color:var(--ink-3);font-size:12px;margin-left:5px}
+.detail-empty{padding:36px 12px;color:var(--ink-3);text-align:center;font-size:13px}
+
+/* 页脚 */
+.footer{
+  text-align:center;color:var(--ink-3);font-size:12px;
+  margin-top:28px;padding-top:18px;border-top:1px solid var(--border)
+}
+
+/* 响应式 */
+@media (max-width:1024px){
+  .lb-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media (max-width:680px){
+  .page{padding:20px 14px 48px}
+  .lb-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .lb-card{padding:14px}
+  .lb-price{font-size:21px}
+  .card{padding:16px 14px}
+  .header-right{align-items:flex-start}
+  .nav{width:100%}
+  .nav a{flex:1;text-align:center}
+  table.compact .hide-sm{display:none}
+  .tab-sep{display:none}
+}
 """
 
 
@@ -75,8 +254,28 @@ def e(s) -> str:
     return html_mod.escape(str(s or ""))
 
 
-def _render_extra_card(title: str, hint: str, items: list[dict], pinned_group: str = "") -> str:
-    """渲染独立返程监控卡片表格（支持置顶特定中转分组）。"""
+def _clean_carrier(airline: str, flight_no: str) -> str:
+    """剔除通用的「携程特惠 / 含税低价」占位文字，仅保留有价值的航司或中转信息。"""
+    al = (airline or "").strip()
+    fn = (flight_no or "").strip()
+    if al in GENERIC_AIRLINES:
+        al = ""
+    if fn in GENERIC_AIRLINES:
+        fn = ""
+    if al:
+        al = al.split("/")[0][:8]
+    return f"{al} {fn}".strip()
+
+
+def _format_update_time(ts: str) -> str:
+    s = str(ts or "").strip()
+    if len(s) >= 16:
+        return s[:16]
+    return s
+
+
+def _render_return_card(title: str, subtitle: str, items: list[dict], pinned_group: str = "") -> str:
+    """渲染极简 4 列返程监控卡片（桌面端左右并排，无需横向滚动）。"""
     if not items:
         return ""
     pinned = [r for r in items if pinned_group and r.get("group") == pinned_group]
@@ -87,76 +286,70 @@ def _render_extra_card(title: str, hint: str, items: list[dict], pinned_group: s
 
     rows_html = []
     for item in pinned + rest:
-        fc = item["from"]
-        tc = item["to"]
-        fname = item["from_name"]
         tname = item["to_name"]
+        tc = item["to"]
         th = float(item.get("threshold") or 0)
         is_pinned = bool(pinned_group and item.get("group") == pinned_group)
-        role_tag = "<span class='rtag'>中转/串游</span>" if is_pinned else ""
-        route_label = f"{e(fname)} ({e(fc)}) → {e(tname)} ({e(tc)}){role_tag}"
+        pin_badge = "<span class='tag transit'>中转</span>" if is_pinned else ""
+        dest_html = f"<span class='rt-dest'>{e(tname)}<span class='rt-code'>{e(tc)}</span>{pin_badge}</span>"
 
         if item.get("min_price") is None:
             rows_html.append(
-                f"<tr>"
-                f"<td style='text-align:left;font-weight:700'>{route_label}</td>"
-                f"<td class='na'>待扫描</td>"
-                f"<td class='na'>—</td>"
-                f"<td class='na'>目标 ≤ ¥{th:.0f}</td>"
-                f"<td class='na'>—</td>"
-                f"<td class='na'>—</td>"
-                f"</tr>"
+                "<tr>"
+                f"<td class='left'>{dest_html}</td>"
+                "<td class='right na-cell'>—</td>"
+                f"<td class='right na-cell hide-sm'>≤¥{th:.0f}</td>"
+                "<td class='right na-cell'>—</td>"
+                "</tr>"
             )
             continue
 
         mp = float(item["min_price"])
-        bdate = item.get("best_date") or ""
+        bdate = (item.get("best_date") or "")[5:]
+        deal_days = int(item.get("deal_days") or 0)
         is_win = (not is_pinned) and (rest_min is not None) and (mp == rest_min)
         is_deal = bool(item.get("below_threshold"))
-        tags = ""
+
+        p_cls = "rt-price num win" if is_win else ("rt-price num deal" if is_deal else "rt-price num")
+        badge = ""
         if is_win:
-            tags += "<span class='wtag'>最低</span>"
+            badge = "<span class='tag win inline-tag'>最低</span>"
         elif is_deal:
-            tags += "<span class='dtag'>好价</span>"
-        price_color = "#dc2626" if is_win else ("#059669" if is_deal else "#1e293b")
-        deal_days = int(item.get("deal_days") or 0)
-        scanned_days = int(item.get("scanned_days") or 0)
-        airline = item.get("airline") or ""
-        fno = item.get("flight_no") or ""
-        dtime = item.get("depart_time") or ""
-        atime = item.get("arrive_time") or ""
-        time_part = f" · {e(dtime)}→{e(atime)}" if dtime and atime else ""
-        al_str = f"{e(airline)} {e(fno)}{time_part}".strip() or "含税低价"
+            badge = "<span class='tag deal inline-tag'>好价</span>"
+
+        if deal_days > 0:
+            days_txt = f"<span class='rt-days num'>· {deal_days}天达标</span>"
+        else:
+            days_txt = f"<span class='rt-days num'>· ≤¥{th:.0f}</span>"
+
         curl = item.get("ctrip_url") or "#"
         gurl = item.get("gflights_url") or "#"
 
         rows_html.append(
-            f"<tr>"
-            f"<td style='text-align:left;font-weight:700'>{route_label}</td>"
-            f"<td style='font-weight:800;font-size:16px;color:{price_color}'>¥{mp:.0f}{tags}</td>"
-            f"<td><b>{e(bdate)}</b></td>"
-            f"<td>{deal_days}/{scanned_days} 天 ≤ ¥{th:.0f}</td>"
-            f"<td style='color:#475569'>{al_str}</td>"
-            f"<td>"
-            f"<a class='btn-xs btn-ctrip' href='{e(curl)}' target='_blank' rel='noopener'>携程订票</a> "
-            f"<a class='btn-xs btn-gf' href='{e(gurl)}' target='_blank' rel='noopener'>Google实价</a>"
-            f"</td>"
-            f"</tr>"
+            "<tr class='detail-row'>"
+            f"<td class='left'>{dest_html}</td>"
+            f"<td class='right'><span class='{p_cls}'>¥{mp:.0f}</span>{badge}</td>"
+            f"<td class='right hide-sm'><span class='rt-date num'>{e(bdate)}</span>{days_txt}</td>"
+            "<td class='right'><span class='rt-actions'>"
+            f"<a class='link-go primary' href='{e(curl)}' target='_blank' rel='noopener'>携程 ↗</a>"
+            f"<a class='link-go' href='{e(gurl)}' target='_blank' rel='noopener'>Google</a>"
+            "</span></td>"
+            "</tr>"
         )
 
     return (
         "<div class='card'>"
+        "<div class='sec-head'>"
         f"<div class='sec-title'>{e(title)}</div>"
-        f"<div class='hint'>{hint}</div>"
+        f"<div class='sec-sub'>{e(subtitle)}</div>"
+        "</div>"
         "<div class='table-wrap'>"
-        "<table>"
+        "<table class='compact'>"
         "<thead><tr>"
-        "<th style='text-align:left'>返程航线</th>"
-        "<th>90天最低含税价</th>"
-        "<th>最便宜日期</th>"
-        "<th>好价天数 / 阈值</th>"
-        "<th>执飞航司 / 中转</th>"
-        "<th>直达订票</th>"
+        "<th class='left'>目的地</th>"
+        "<th class='right'>最低含税</th>"
+        "<th class='right hide-sm'>日期 / 达标</th>"
+        "<th class='right'>订票</th>"
         "</tr></thead>"
         f"<tbody>{''.join(rows_html)}</tbody>"
         "</table>"
@@ -176,86 +369,98 @@ def render_html(data: dict) -> str:
     extra_groups = data.get("extra_groups") or []
     extra_details = data.get("extra_details") or {}
 
-    # 1. 顶部排行榜卡片
+    date_min = meta.get("date_min") or ""
+    date_max = meta.get("date_max") or ""
+    total_records = meta.get("total_records") or 0
+    rolling_days = meta.get("rolling_days") or 90
+    query_time = _format_update_time(meta.get("query_time") or "")
+    total_records_fmt = f"{int(total_records):,}"
+
+    # 1. 顶部 6 大目的地速览卡片
     lb_cards = []
     for item in sorted(lb, key=lambda x: (x["min_price"] is None, x["min_price"] or 999999)):
+        tname = item["to_name"]
+        tcode = item["to"]
+        th = float(item.get("threshold") or 0)
         if item.get("min_price") is None:
             lb_cards.append(
-                f"<div class='lb-card'>"
-                f"<div class='lb-top'><span class='lb-dest'>{e(item['to_name'])}</span><span class='lb-code'>{e(item['to'])}</span></div>"
-                f"<div class='lb-price na'>待放舱</div>"
-                f"<div class='lb-meta'>目标 ≤ ¥{item['threshold']:.0f}</div>"
-                f"</div>"
+                "<div class='lb-card'>"
+                f"<div class='lb-top'><span class='lb-dest'>{e(tname)}</span><span class='lb-code'>{e(tcode)}</span></div>"
+                "<div class='lb-price na'>待更新</div>"
+                f"<div class='lb-meta num'>目标 ≤¥{th:.0f}</div>"
+                "</div>"
             )
             continue
-        deal_cls = " deal" if item.get("below_threshold") else ""
-        badge = f"<div class='lb-badge'>🔥 已破目标价 ≤¥{item['threshold']:.0f}</div>" if item.get("below_threshold") else f"<div class='lb-meta' style='margin-bottom:4px'>目标阈值: ¥{item['threshold']:.0f}</div>"
+
+        is_deal = bool(item.get("below_threshold"))
+        card_cls = "lb-card is-deal" if is_deal else "lb-card"
+        bfrom = item.get("best_from_name") or ""
+        bdate = (item.get("best_date") or "")[5:]
+        curl = item.get("ctrip_url") or "#"
+        gurl = item.get("gflights_url") or "#"
+        deal_tag = "<span class='tag deal'>好价</span>" if is_deal else f"<span class='lb-code num'>≤¥{th:.0f}</span>"
+
         lb_cards.append(
-            f"<div class='lb-card{deal_cls}'>"
-            f"<div>"
-            f"<div class='lb-top'><span class='lb-dest'>{e(item['to_name'])}</span><span class='lb-code'>{e(item['to'])}</span></div>"
-            f"<div class='lb-price'>¥{item['min_price']:.0f}</div>"
-            f"{badge}"
-            f"<div class='lb-meta'><b>{e(item['best_from_name'])}</b>出发 · {e(item['best_date'])}<br>{e(item['airline'])} {e(item['flight_no'])}</div>"
-            f"</div>"
-            f"<div class='lb-links'>"
-            f"<a class='btn-xs btn-ctrip' href='{e(item['ctrip_url'])}' target='_blank' rel='noopener'>携程订票</a>"
-            f"<a class='btn-xs btn-gf' href='{e(item['gflights_url'])}' target='_blank' rel='noopener'>Google实价</a>"
-            f"</div>"
-            f"</div>"
+            f"<div class='{card_cls}'>"
+            f"<div class='lb-top'><span class='lb-dest'>{e(tname)}</span><span class='lb-code'>{e(tcode)}</span></div>"
+            f"<div class='lb-price num'>¥{item['min_price']:.0f}</div>"
+            f"<div class='lb-meta num'>{e(bfrom)}出发 · {e(bdate)}</div>"
+            "<div class='lb-foot'>"
+            "<div class='lb-links'>"
+            f"<a class='link-go primary' href='{e(curl)}' target='_blank' rel='noopener'>携程 ↗</a>"
+            f"<a class='link-go' href='{e(gurl)}' target='_blank' rel='noopener'>Google</a>"
+            "</div>"
+            f"{deal_tag}"
+            "</div>"
+            "</div>"
         )
 
-    # 找每一列（目的地）的全列最低价以高亮最优出发城市
+    # 2. 去程 7×6 交叉比价矩阵
     col_min: dict[str, float] = {}
     for d in dests:
         dc = d["code"]
-        vals = [
-            grid.get(o["code"], {}).get(dc, {}).get("min_price")
-            for o in origins
-        ]
+        vals = [grid.get(o["code"], {}).get(dc, {}).get("min_price") for o in origins]
         vals = [v for v in vals if v is not None]
         if vals:
             col_min[dc] = min(vals)
 
-    # 2. 二维交叉矩阵表
     th_cols = "".join(
-        f"<th>{e(d['name'])}<br><span style='font-weight:400;font-size:11px;color:#64748b'>{e(d['code'])} · 阈值¥{d['threshold']:.0f}</span></th>"
+        f"<th><div class='th-dest'>{e(d['name'])}</div><div class='th-sub num'>{e(d['code'])} · ≤¥{d['threshold']:.0f}</div></th>"
         for d in dests
     )
     matrix_rows = []
     for o in origins:
         oc, oname = o["code"], o["name"]
-        tds = [f"<td class='row-hd'>{e(oname)} <span style='color:#94a3b8;font-weight:500;font-size:11px'>{e(oc)}</span></td>"]
+        tds = [f"<td class='row-hd'><span class='city-main'>{e(oname)}</span><span class='city-code'>{e(oc)}</span></td>"]
         for d in dests:
             dc = d["code"]
+            dname = d["name"]
             cell = grid.get(oc, {}).get(dc)
             if not cell:
-                tds.append("<td class='na'>—</td>")
+                tds.append("<td class='na-cell'>—</td>")
                 continue
-            p = cell["min_price"]
+            p = float(cell["min_price"])
             is_win = (dc in col_min and p == col_min[dc])
-            is_deal = cell.get("below_threshold", False)
+            is_deal = bool(cell.get("below_threshold"))
             cls = "mcell win" if is_win else ("mcell deal" if is_deal else "mcell")
-            tag = "<span class='wtag'>最低</span>" if is_win else ("<span class='dtag'>好价</span>" if is_deal else "")
-            short_date = cell["best_date"][5:]
-            al_short = (cell["airline"] or "").split("/")[0][:6]
-            dname = d["name"]
             bdate = cell["best_date"]
+            short_date = bdate[5:]
+            carrier = _clean_carrier(cell.get("airline") or "", cell.get("flight_no") or "")
+            sub_txt = f"{short_date} · {carrier}" if carrier else short_date
             curl = cell["ctrip_url"]
-            fno = cell["flight_no"]
             tds.append(
-                f"<td>"
+                "<td>"
                 f"<a class='{cls}' href='{e(curl)}' target='_blank' rel='noopener' "
-                f"title='点击跳转携程预订 {e(oname)}→{e(dname)} {e(bdate)}'>"
-                f"<div class='mp'>¥{p:.0f}{tag}</div>"
-                f"<div class='md'>{e(short_date)} · {e(al_short)} {e(fno)}</div>"
-                f"</a>"
-                f"</td>"
+                f"title='携程查看 {e(oname)}→{e(dname)} {e(bdate)}'>"
+                f"<span class='mp num'>¥{p:.0f}</span>"
+                f"<span class='md num'>{e(sub_txt)}</span>"
+                "</a>"
+                "</td>"
             )
         matrix_rows.append("<tr>" + "".join(tds) + "</tr>")
 
-    # 3. 专项返程监控独立卡片（斯里兰卡返程 + 曼谷返程各自独立表格）
-    extra_sections: list[str] = []
+    # 3. 返程双卡片并排区域
+    return_cards: list[str] = []
     cmb_items = [r for r in extra_routes if r.get("group") in ("return_cmb_bkk", "return_cmb_cn")]
     bkk_cn_items = [r for r in extra_routes if r.get("group") == "return_bkk_cn"]
     other_items = [
@@ -263,34 +468,38 @@ def render_html(data: dict) -> str:
         if r.get("group") not in ("return_cmb_bkk", "return_cmb_cn", "return_bkk_cn")
     ]
     if cmb_items:
-        extra_sections.append(
-            _render_extra_card(
-                "🔄 斯里兰卡返程专盯雷达（科伦坡 CMB → 曼谷 & 国内各大口岸）",
-                "💡 包含科伦坡飞曼谷（串联泰国玩或转机回国）以及飞回国内 8 大口岸；国内最低价标红 <b>最低</b>，破阈值标绿 <b>好价</b>。可在下方排期表中切换「🔄 科伦坡→曼谷」「🔄 科伦坡→国内」查看全部低价日期。",
+        return_cards.append(
+            _render_return_card(
+                "斯里兰卡返程",
+                "科伦坡 CMB 出发 · 曼谷与国内 8 口岸",
                 cmb_items,
                 pinned_group="return_cmb_bkk",
             )
         )
     if bkk_cn_items:
-        extra_sections.append(
-            _render_extra_card(
-                "🇹🇭 曼谷返程专盯雷达（曼谷 BKK → 国内各大口岸）",
-                "💡 覆盖曼谷（廊曼 DMK / 素万那普 BKK）飞回国内 8 大口岸，可衔接「科伦坡→曼谷」或纯泰国游返程闭环；最低价标红 <b>最低</b>，破阈值标绿 <b>好价</b>。可在下方切换「🔄 曼谷→国内」查看全部低价日期。",
+        return_cards.append(
+            _render_return_card(
+                "曼谷返程",
+                "曼谷 BKK / DMK 出发 · 国内 8 口岸",
                 bkk_cn_items,
             )
         )
     if other_items:
-        extra_sections.append(
-            _render_extra_card(
-                "🔄 其余专项返程监控",
-                "💡 自定义专项监控航线最低含税价汇总。",
+        return_cards.append(
+            _render_return_card(
+                "其余专项返程",
+                "自定义监控航线",
                 other_items,
             )
         )
-    extra_section_html = "".join(extra_sections)
+    return_section_html = f"<section id='returns' class='return-grid'>{''.join(return_cards)}</section>" if return_cards else ""
 
-    # 4. 底部按目的地/返程分组切换的前45条低价日期明细 JS
-    tab_items = list(dests) + list(extra_groups)
+    # 4. 底部排期标签与数据
+    cleaned_extra_groups = [
+        {"code": g["code"], "name": str(g["name"]).replace("🔄", "").strip(), "kind": "return"}
+        for g in extra_groups
+    ]
+    tab_items = [{"code": d["code"], "name": d["name"], "kind": "dest"} for d in dests] + cleaned_extra_groups
     all_details = {**details, **extra_details}
     details_json = json.dumps(all_details, ensure_ascii=False)
     dests_json = json.dumps(tab_items, ensure_ascii=False)
@@ -298,48 +507,81 @@ def render_html(data: dict) -> str:
     js = f"""
 const DETAILS = {details_json};
 const DESTS = {dests_json};
+const DEFAULT_LIMIT = 15;
 let curDest = DESTS.length ? DESTS[0].code : '';
+let showAll = false;
 
 function esc(s) {{
   return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }}
 
+function weekdayZh(dateStr) {{
+  const m = /^(\\d{{4}})-(\\d{{2}})-(\\d{{2}})$/.exec(dateStr || '');
+  if (!m) return '';
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  const names = ['周日','周一','周二','周三','周四','周五','周六'];
+  return names[dt.getUTCDay()];
+}}
+
 function renderTabs() {{
   const box = document.getElementById('dtabs');
-  box.innerHTML = DESTS.map(d => {{
+  let html = '';
+  let insertedSep = false;
+  for (const d of DESTS) {{
+    if (d.kind === 'return' && !insertedSep) {{
+      html += `<span class="tab-sep" aria-hidden="true"></span>`;
+      insertedSep = true;
+    }}
     const cnt = (DETAILS[d.code] || []).length;
     const cls = d.code === curDest ? 'tab active' : 'tab';
-    const codeTag = d.code.length <= 4 ? ` (${{d.code}})` : '';
-    return `<button class="${{cls}}" onclick="pickDest('${{d.code}}')">${{esc(d.name)}}${{codeTag}} · ${{cnt}}条</button>`;
-  }}).join('');
+    html += `<button class="${{cls}}" onclick="pickDest('${{d.code}}')">${{esc(d.name)}}<span class="tab-cnt num">${{cnt}}</span></button>`;
+  }}
+  box.innerHTML = html;
 }}
 
 function renderDetailTable() {{
   const tbody = document.getElementById('dtbody');
-  const rows = DETAILS[curDest] || [];
-  if (!rows.length) {{
-    tbody.innerHTML = `<tr><td colspan="6" class="na" style="padding:28px">当前分片暂无报价，等待下一轮自动扫描补充</td></tr>`;
+  const moreWrap = document.getElementById('moreWrap');
+  const allRows = DETAILS[curDest] || [];
+  if (!allRows.length) {{
+    tbody.innerHTML = `<tr><td colspan="4" class="detail-empty">暂无报价，等待下一轮自动扫描补充</td></tr>`;
+    moreWrap.innerHTML = '';
     return;
   }}
+  const rows = showAll ? allRows : allRows.slice(0, DEFAULT_LIMIT);
   tbody.innerHTML = rows.map(r => {{
-    const badge = r.below_threshold ? `<span class="dtag">破阈值</span>` : '';
-    return `<tr>
-      <td style="text-align:left;font-weight:700">${{esc(r.from_name)}} (${{esc(r.from)}}) → ${{esc(r.to_name)}} (${{esc(r.to_airport)}})</td>
-      <td><b>${{esc(r.date)}}</b></td>
-      <td style="font-weight:800;font-size:15px;color:${{r.below_threshold ? '#059669' : '#dc2626'}}">¥${{Math.round(r.price)}}${{badge}}</td>
-      <td>${{esc(r.airline)}} · ${{esc(r.flight_no)}}</td>
-      <td style="color:#64748b">${{esc(r.depart_time)}} → ${{esc(r.arrive_time)}}</td>
-      <td>
-        <a class="btn-xs btn-ctrip" href="${{esc(r.ctrip_url)}}" target="_blank" rel="noopener">携程</a>
-        <a class="btn-xs btn-gf" href="${{esc(r.gflights_url)}}" target="_blank" rel="noopener">Google</a>
-      </td>
+    const wk = weekdayZh(r.date);
+    const pCls = r.below_threshold ? 'rt-price num deal' : 'rt-price num';
+    const badge = r.below_threshold ? `<span class="tag deal inline-tag">好价</span>` : '';
+    const toLabel = r.to_airport && r.to_airport !== r.to ? `${{esc(r.to_name)}} ${{esc(r.to_airport)}}` : esc(r.to_name);
+    return `<tr class="detail-row">
+      <td class="left route-cell">${{esc(r.from_name)}}<span class="route-arrow">→</span>${{toLabel}}</td>
+      <td class="left num">${{esc(r.date)}}<span class="wk">${{wk}}</span></td>
+      <td class="right"><span class="${{pCls}}">¥${{Math.round(r.price)}}</span>${{badge}}</td>
+      <td class="right"><span class="rt-actions">
+        <a class="link-go primary" href="${{esc(r.ctrip_url)}}" target="_blank" rel="noopener">携程 ↗</a>
+        <a class="link-go" href="${{esc(r.gflights_url)}}" target="_blank" rel="noopener">Google</a>
+      </span></td>
     </tr>`;
   }}).join('');
+
+  if (allRows.length > DEFAULT_LIMIT) {{
+    const label = showAll ? '收起列表' : `展开全部 ${{allRows.length}} 条`;
+    moreWrap.innerHTML = `<button class="btn-more" onclick="toggleMore()">${{label}}</button>`;
+  }} else {{
+    moreWrap.innerHTML = '';
+  }}
 }}
 
 function pickDest(code) {{
   curDest = code;
+  showAll = false;
   renderTabs();
+  renderDetailTable();
+}}
+
+function toggleMore() {{
+  showAll = !showAll;
   renderDetailTable();
 }}
 
@@ -349,68 +591,86 @@ if (curDest) {{
 }}
 """
 
+    nav_returns = "<a href='#returns'>返程监控</a>" if return_cards else ""
+
     return f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>90天单程特价机票雷达 · {len(origins)}出发地 × {len(dests)}目的地 + 返程监控</title>
+<title>特价机票雷达 · {len(origins)}出发地 × {len(dests)}目的地</title>
 <style>{CSS}</style>
 </head>
 <body>
 <div class="page">
-  <div class="hero">
-    <h1>🌏 单程特价机票全景矩阵雷达（{len(origins)} 出发地 × {len(dests)} 目的地）</h1>
-    <div class="sub">
-      <span class="pill">动态滚动未来 {meta['rolling_days']} 天：{e(meta['date_min'])} ~ {e(meta['date_max'])}</span>
-      <span class="pill">已覆盖 {meta['unique_dates_count']} 个出发日期 · 共 {meta['total_records']} 条底价记录</span>
-      <span>最近更新：{e(meta['query_time'])}</span>
+  <header class="header">
+    <div>
+      <div class="title-row">
+        <h1>特价机票雷达</h1>
+        <span class="live-pill num"><span class="dot-live"></span>未来 {rolling_days} 天 · {e(date_min)} ~ {e(date_max)}</span>
+      </div>
+      <div class="header-sub">{len(origins)} 出发地 × {len(dests)} 目的地单程含税最低价 · 含斯里兰卡与曼谷返程</div>
     </div>
-  </div>
+    <div class="header-right">
+      <nav class="nav">
+        <a href="#matrix">去程矩阵</a>
+        {nav_returns}
+        <a href="#schedule">日期排期</a>
+      </nav>
+      <div class="meta-line num">{total_records_fmt} 条报价 · 更新于 {e(query_time)}</div>
+    </div>
+  </header>
 
-  <div class="sec-title">🏆 各目的地 · 未来 90 天全场最低单程含税价（按价格从低到高）</div>
-  <div class="lb-grid">
+  <section class="lb-grid" aria-label="各目的地最低价">
     {''.join(lb_cards)}
-  </div>
+  </section>
 
-  <div class="card">
-    <div class="sec-title">🗺️ 「出发地 × 目的地」二维交叉比价热力矩阵</div>
-    <div class="hint">💡 红框 <b>最低</b> 代表去该国家最便宜的国内出发城市；绿底 <b>好价</b> 代表已低于你设定的心理阈值。点击任意格子直接跳转携程对应日期订票页（每天6轮定时任务会自动拼齐全部90天）。</div>
+  <section id="matrix" class="card">
+    <div class="sec-head">
+      <div class="sec-title">去程交叉比价矩阵</div>
+      <div class="legend">
+        <span class="legend-item"><span class="ldot win"></span>本列最低</span>
+        <span class="legend-item"><span class="ldot deal"></span>低于阈值</span>
+        <span class="sec-sub">点击价格直达携程</span>
+      </div>
+    </div>
     <div class="table-wrap">
-      <table>
+      <table class="matrix">
         <thead>
-          <tr><th class="row-hd">出发地 \\ 目的地</th>{th_cols}</tr>
+          <tr><th class="row-hd">出发地</th>{th_cols}</tr>
         </thead>
         <tbody>
           {''.join(matrix_rows)}
         </tbody>
       </table>
     </div>
-  </div>
+  </section>
 
-  {extra_section_html}
+  {return_section_html}
 
-  <div class="card">
-    <div class="sec-title">📅 按目的地 / 返程查看未来 90 天低价日期排期 Top 45</div>
+  <section id="schedule" class="card">
+    <div class="sec-head">
+      <div class="sec-title">低价日期排期</div>
+      <div class="sec-sub">按含税单程价升序 · Top 45</div>
+    </div>
     <div class="tabs" id="dtabs"></div>
     <div class="table-wrap">
-      <table>
+      <table class="compact">
         <thead>
           <tr>
-            <th style="text-align:left">航线（含实际落地机场）</th>
-            <th>出发日期</th>
-            <th>含税单程价</th>
-            <th>执飞航司 / 中转</th>
-            <th>起降时刻</th>
-            <th>直达比价</th>
+            <th class="left">航线</th>
+            <th class="left">出发日期</th>
+            <th class="right">含税单程</th>
+            <th class="right">比价</th>
           </tr>
         </thead>
         <tbody id="dtbody"></tbody>
       </table>
     </div>
-  </div>
+    <div class="more-wrap" id="moreWrap"></div>
+  </section>
 
-  <div class="footer">由 GitHub Actions 每天 6 次自动更新并推送微信 · 价格为经济舱单程含税参考价，以实际出票页面为准</div>
+  <footer class="footer">GitHub Actions 每日自动更新 6 次 · 经济舱单程含税参考价，实际以出票页为准</footer>
 </div>
 <script>{js}</script>
 </body>
