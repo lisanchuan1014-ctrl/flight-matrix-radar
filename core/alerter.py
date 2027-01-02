@@ -196,8 +196,10 @@ class Alerter:
 
         lines: List[str] = []
         if ranked:
+            origin_cnt = len({r.from_code for r in matrix_routes})
+            dest_cnt = len(dest_routes)
             lines.extend([
-                "## 🌏 7出发地 × 6目的地 · 90天最低单程汇总",
+                f"## 🌏 {origin_cnt}出发地 × {dest_cnt}目的地 · 90天最低单程汇总",
                 "",
                 "当前各目的地全网最优出发城市与含税底价排行：",
                 "",
@@ -217,7 +219,7 @@ class Alerter:
         if extra_best_list:
             lines.extend([
                 "---",
-                "## 🔄 专项返程监控汇总（科伦坡 / 曼谷出发）",
+                "## 🔄 专项返程监控汇总",
                 "",
             ])
             for idx, (rt, bp) in enumerate(extra_best_list, 1):
