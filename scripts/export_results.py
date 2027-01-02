@@ -226,6 +226,8 @@ def main():
         "return_cmb_bkk": "🔄 科伦坡→曼谷",
         "return_cmb_cn": "🔄 科伦坡→国内",
         "return_bkk_cn": "🔄 曼谷→国内",
+        "return_hkt_cn": "🔄 普吉→国内",
+        "return_ca_cau": "🔄 中亚高加索→国内",
     }
     by_extra_pair: dict[tuple, list[dict]] = {}
     for rec in extra_records:
