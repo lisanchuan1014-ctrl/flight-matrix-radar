@@ -82,7 +82,7 @@ body{
 /* 顶部速览卡 */
 .lb-grid{
   display:grid;
-  grid-template-columns:repeat(6,minmax(0,1fr));
+  grid-template-columns:repeat(5,minmax(0,1fr));
   gap:12px;margin-bottom:24px
 }
 .lb-card{
@@ -146,10 +146,10 @@ td{
 }
 tbody tr:last-child td{border-bottom:none}
 
-/* 7×6 去程交叉矩阵 */
-table.matrix{min-width:680px;table-layout:fixed}
+/* 7×10 去程交叉矩阵 */
+table.matrix{min-width:920px;table-layout:fixed}
 table.matrix th.row-hd{
-  width:104px;text-align:left;position:sticky;left:0;
+  width:92px;text-align:left;position:sticky;left:0;
   background:var(--surface);z-index:2;padding-left:4px
 }
 table.matrix td.row-hd{
@@ -164,7 +164,7 @@ table.matrix td{padding:5px}
 .mcell{
   display:flex;flex-direction:column;align-items:center;justify-content:center;
   text-decoration:none;color:inherit;
-  padding:10px 6px;border-radius:10px;
+  padding:9px 4px;border-radius:10px;
   background:transparent;transition:background .15s
 }
 .mcell:hover{background:#f1f5f9}
@@ -172,7 +172,7 @@ table.matrix td{padding:5px}
 .mcell.deal:hover{background:var(--deal-bg-hover)}
 .mcell.win{background:var(--win-bg)}
 .mcell.win:hover{background:var(--win-bg-hover)}
-.mp{font-size:15.5px;font-weight:700;letter-spacing:-.02em;color:var(--ink);line-height:1.2}
+.mp{font-size:14.5px;font-weight:700;letter-spacing:-.02em;color:var(--ink);line-height:1.2}
 .mcell.deal .mp{color:var(--deal)}
 .mcell.win .mp{color:var(--win)}
 .md{font-size:11px;color:var(--ink-3);margin-top:3px;line-height:1.2;white-space:nowrap}
@@ -274,8 +274,14 @@ def _format_update_time(ts: str) -> str:
     return s
 
 
-def _render_return_card(title: str, subtitle: str, items: list[dict], pinned_group: str = "") -> str:
-    """渲染极简 4 列返程监控卡片（桌面端左右并排，无需横向滚动）。"""
+def _render_return_card(
+    title: str,
+    subtitle: str,
+    items: list[dict],
+    pinned_group: str = "",
+    show_from: bool = False,
+) -> str:
+    """渲染极简 4 列返程监控卡片（桌面端 2×2 并排，无需横向滚动）。"""
     if not items:
         return ""
     pinned = [r for r in items if pinned_group and r.get("group") == pinned_group]
@@ -286,12 +292,19 @@ def _render_return_card(title: str, subtitle: str, items: list[dict], pinned_gro
 
     rows_html = []
     for item in pinned + rest:
+        fname = item["from_name"]
         tname = item["to_name"]
         tc = item["to"]
         th = float(item.get("threshold") or 0)
         is_pinned = bool(pinned_group and item.get("group") == pinned_group)
         pin_badge = "<span class='tag transit'>中转</span>" if is_pinned else ""
-        dest_html = f"<span class='rt-dest'>{e(tname)}<span class='rt-code'>{e(tc)}</span>{pin_badge}</span>"
+        if show_from:
+            dest_html = (
+                f"<span class='rt-dest'>{e(fname)}<span class='route-arrow'>→</span>"
+                f"{e(tname)}<span class='rt-code'>{e(tc)}</span>{pin_badge}</span>"
+            )
+        else:
+            dest_html = f"<span class='rt-dest'>{e(tname)}<span class='rt-code'>{e(tc)}</span>{pin_badge}</span>"
 
         if item.get("min_price") is None:
             rows_html.append(
@@ -337,6 +350,7 @@ def _render_return_card(title: str, subtitle: str, items: list[dict], pinned_gro
             "</tr>"
         )
 
+    first_col_label = "航线" if show_from else "目的地"
     return (
         "<div class='card'>"
         "<div class='sec-head'>"
@@ -346,7 +360,7 @@ def _render_return_card(title: str, subtitle: str, items: list[dict], pinned_gro
         "<div class='table-wrap'>"
         "<table class='compact'>"
         "<thead><tr>"
-        "<th class='left'>目的地</th>"
+        f"<th class='left'>{first_col_label}</th>"
         "<th class='right'>最低含税</th>"
         "<th class='right hide-sm'>日期 / 达标</th>"
         "<th class='right'>订票</th>"
@@ -459,13 +473,15 @@ def render_html(data: dict) -> str:
             )
         matrix_rows.append("<tr>" + "".join(tds) + "</tr>")
 
-    # 3. 返程双卡片并排区域
+    # 3. 返程四卡片 2×2 并排区域
     return_cards: list[str] = []
     cmb_items = [r for r in extra_routes if r.get("group") in ("return_cmb_bkk", "return_cmb_cn")]
     bkk_cn_items = [r for r in extra_routes if r.get("group") == "return_bkk_cn"]
+    hkt_cn_items = [r for r in extra_routes if r.get("group") == "return_hkt_cn"]
+    ca_cau_items = [r for r in extra_routes if r.get("group") == "return_ca_cau"]
     other_items = [
         r for r in extra_routes
-        if r.get("group") not in ("return_cmb_bkk", "return_cmb_cn", "return_bkk_cn")
+        if r.get("group") not in ("return_cmb_bkk", "return_cmb_cn", "return_bkk_cn", "return_hkt_cn", "return_ca_cau")
     ]
     if cmb_items:
         return_cards.append(
@@ -484,12 +500,30 @@ def render_html(data: dict) -> str:
                 bkk_cn_items,
             )
         )
+    if hkt_cn_items:
+        return_cards.append(
+            _render_return_card(
+                "普吉岛返程",
+                "普吉 HKT 出发 · 国内 6 口岸",
+                hkt_cn_items,
+            )
+        )
+    if ca_cau_items:
+        return_cards.append(
+            _render_return_card(
+                "中亚 / 高加索返程",
+                "阿拉木图 / 塔什干 / 第比利斯 → 国内",
+                ca_cau_items,
+                show_from=True,
+            )
+        )
     if other_items:
         return_cards.append(
             _render_return_card(
                 "其余专项返程",
                 "自定义监控航线",
                 other_items,
+                show_from=True,
             )
         )
     return_section_html = f"<section id='returns' class='return-grid'>{''.join(return_cards)}</section>" if return_cards else ""
@@ -609,7 +643,7 @@ if (curDest) {{
         <h1>特价机票雷达</h1>
         <span class="live-pill num"><span class="dot-live"></span>未来 {rolling_days} 天 · {e(date_min)} ~ {e(date_max)}</span>
       </div>
-      <div class="header-sub">{len(origins)} 出发地 × {len(dests)} 目的地单程含税最低价 · 含斯里兰卡与曼谷返程</div>
+      <div class="header-sub">{len(origins)} 出发地 × {len(dests)} 目的地单程含税最低价 · 含东南亚、中亚与高加索返程</div>
     </div>
     <div class="header-right">
       <nav class="nav">
